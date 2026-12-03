@@ -219,6 +219,7 @@
       <div id="steps" aria-hidden="true"></div>
       <div id="progress" title="Jump"><div class="fill"></div><div class="ticks"></div></div>
       <div id="count"></div>
+      <button id="bSpeed" title="Speed (S)" aria-label="Narration speed">1×</button>
       <button id="bCap" title="Captions (C)" aria-label="Captions" class="active">CC</button>
       <button id="bMute" title="Narrator voice (M)" aria-label="Narrator voice"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
     </nav>
@@ -242,13 +243,17 @@ const ASSETS = {"agent-to-agent-handover": "<svg xmlns=\"http://www.w3.org/2000/
 <script>
 /* ═══ Fx: overlay helpers. They only add layers and classes on top of an
    original SVG; they never edit its shapes. ═══ */
+/* Playback speed (the speed button, key S): scales the narration, the pauses and the timed animations together. */
+let SPEED = 1;
+const SPEEDS = [0.75, 0.85, 1, 1.25, 1.5, 2];
+try { const v = +localStorage.getItem('speed'); if (SPEEDS.includes(v)) SPEED = v; } catch (e) {}
 const Fx = (() => {
   const NS = 'http://www.w3.org/2000/svg';
   let gen = 0;                      // bumps on every slide render; stale animations stop
   let instant = false;              // true while fast-forwarding to a step
   let lastCam = null;               // {name, vb}: where the most recently moved diagram's camera is
   let carry = null;                 // lastCam of the previous slide, offered to the next slide's svg()
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const sleep = ms => new Promise(r => setTimeout(r, ms / SPEED));
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* svg(name, parent, {continue}) → inline a diagram. With {continue: true}, when the previous slide ended on
@@ -401,7 +406,7 @@ const Fx = (() => {
       if (trail) trail.setAttribute('stroke-dashoffset', o.reverse ? -L * (1 - t) : L * (1 - t));
     };
     if (instant || reduced()) { put(1); if (!o.keep) dot.remove(); return; }
-    const dur = o.dur || 1400; const t0 = performance.now();
+    const dur = (o.dur || 1400) / SPEED; const t0 = performance.now();
     await new Promise(res => {
       const f = now => {
         if (my !== gen) return res();
@@ -475,7 +480,7 @@ const Fx = (() => {
     }
     const set = a => { s.setAttribute('viewBox', a.map(n => n.toFixed(2)).join(' ')); lastCam = { name: s.__name, vb: a.slice() }; };
     if (instant || reduced()) { set(to); return; }
-    const dur = o.dur || 900; const t0 = performance.now();
+    const dur = (o.dur || 900) / SPEED; const t0 = performance.now();
     await new Promise(res => {
       const f = now => {
         if (my !== gen) return res();
@@ -519,7 +524,7 @@ const Fx = (() => {
     const land = () => { head.remove(); base.removeAttribute('stroke-dasharray'); base.removeAttribute('stroke-dashoffset'); dash.style.opacity = 1; if (o.to) arrive(s, o.to, o.color); };
     if (instant || reduced()) { land(); return; }
     s.__layer.appendChild(head);
-    const dur = o.dur || 1300; const t0 = performance.now();
+    const dur = (o.dur || 1300) / SPEED; const t0 = performance.now();
     await new Promise(res => {
       const f = now => {
         if (my !== gen) return res();
@@ -791,14 +796,14 @@ const Deck = (() => {
       await said;
       // Speech sets the pace. An animation gets a short grace period, never a veto:
       // frames pause in background tabs and headless runs, and the deck must not stall.
-      await Promise.race([anim, new Promise(r => st.timer = setTimeout(r, 1500))]);
+      await Promise.race([anim, new Promise(r => st.timer = setTimeout(r, 1500 / SPEED))]);
       if (run !== st.run) return;
       if (!st.playing) { await waitPlay(run); if (run !== st.run) return; }
-      await new Promise(r => st.timer = setTimeout(r, 380));
+      await new Promise(r => st.timer = setTimeout(r, 380 / SPEED));
     }
     if (run !== st.run) return;
     if (st.i < slides.length - 1) {
-      await new Promise(r => st.timer = setTimeout(r, 900));
+      await new Promise(r => st.timer = setTimeout(r, 900 / SPEED));
       if (run === st.run && st.playing) go(st.i + 1, 0);
     } else {
       st.playing = false; playBtn();   // the deck ends on its own last sentence: no meta caption
@@ -806,12 +811,13 @@ const Deck = (() => {
   }
 
   function say(sentence, run, d, k) {
-    const ms = Math.max(1800, words(sentence) * 60000 / 165 + 500);
+    const ms = Math.max(1800, words(sentence) * 60000 / 165 + 500) / SPEED;
     const clip = d && typeof AUDIO !== 'undefined' && AUDIO[d.id] && AUDIO[d.id][k];   // AUDIO is a top-level const: it is not a property of window
     if (st.voice && clip) {
       // Recorded narration: one MP3 per sentence, embedded by build.py.
       return new Promise(res => {
         const a = new Audio(clip); st.audio = a;
+        a.playbackRate = SPEED; a.preservesPitch = true; a.webkitPreservesPitch = true;   // faster or slower, same pitch
         let done = false; const fin = () => { if (!done) { done = true; $('#caption').classList.remove('speaking'); res(); } };
         a.onended = fin;
         a.onerror = () => setTimeout(fin, ms);
@@ -827,7 +833,7 @@ const Deck = (() => {
       const u = new SpeechSynthesisUtterance(plain(sentence));
       voiceObj = voiceObj || pickVoice();
       if (voiceObj) u.voice = voiceObj;
-      u.rate = 1.0; u.pitch = 1.0;
+      u.rate = SPEED; u.pitch = 1.0;
       let done = false; const fin = () => { if (!done) { done = true; $('#caption').classList.remove('speaking'); res(); } };
       const t0 = performance.now();
       u.onend = fin;
@@ -855,6 +861,17 @@ const Deck = (() => {
     st.voice = !st.voice; $('#bMute').innerHTML = st.voice ? ICON_ON : ICON_OFF; $('#bMute').classList.toggle('active', !st.voice);
     if (st.playing) go(st.i, st.k);
   }
+  function speedLabel() { return String(SPEED) + '×'; }
+  function setSpeed(v) {
+    SPEED = v; try { localStorage.setItem('speed', String(v)); } catch (e) {}
+    $('#bSpeed').textContent = speedLabel(); $('#bSpeed').classList.toggle('active', v !== 1);
+    if (st.audio) st.audio.playbackRate = v;                                   // the clip that is playing now
+    try { document.getAnimations().forEach(a => a.updatePlaybackRate(v)); } catch (e) {}   // CSS fades and glows already running
+  }
+  function cycleSpeed() { setSpeed(SPEEDS[(SPEEDS.indexOf(SPEED) + 1) % SPEEDS.length]); }
+  // CSS transitions and animations created later take the current speed too (nothing is touched at 1x).
+  const rateAnims = e => { if (SPEED === 1) return; try { e.target.getAnimations().forEach(a => a.updatePlaybackRate(SPEED)); } catch (_) {} };
+  addEventListener('transitionrun', rateAnims, true); addEventListener('animationstart', rateAnims, true);
   function toggleCaptions() { st.captions = !st.captions; $('#caption').classList.toggle('off', !st.captions); $('#bCap').classList.toggle('active', st.captions); }
   function menuMark() {
     const cur = slides[st.i] && slides[st.i].section;
@@ -889,6 +906,7 @@ const Deck = (() => {
     $('#bRestart').onclick = () => go(st.i, 0, st.playing ? {} : { still: true });
     $('#bMute').onclick = toggleVoice;
     $('#bCap').onclick = toggleCaptions;
+    $('#bSpeed').onclick = cycleSpeed; $('#bSpeed').textContent = speedLabel(); $('#bSpeed').classList.toggle('active', SPEED !== 1);
     $('#progress').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); nav(Math.floor((e.clientX - r.left) / r.width * slides.length)); };
     addEventListener('keydown', e => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -900,6 +918,7 @@ const Deck = (() => {
       else if (k === 'r') go(st.i, 0, st.playing ? {} : { still: true });
       else if (k === 'm') toggleVoice();
       else if (k === 'c') toggleCaptions();
+      else if (k === 's') cycleSpeed();
       else if (k === 'home') nav(0);
       else if (k === 'end') nav(slides.length - 1);
     });
